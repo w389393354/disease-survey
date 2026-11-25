@@ -693,6 +693,8 @@
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || '在线 AI 返回 ' + response.status);
+    // 记录本次实际命中的服务商与模型，供「测试连接」展示
+    window.lastAIProvider = result.provider ? result.provider + ' / ' + (result.model || '') : '';
     return result.text || '';
   };
   const originalOpenAI = window.openAIImport;
@@ -730,7 +732,8 @@
       const text = await window.cloudChat('', '', '', '请只回复 ok', []);
       if (box) {
         box.style.color = '#389e0d';
-        box.textContent = '✅ 连接成功' + (text ? '：' + String(text).slice(0, 40) : '');
+        box.textContent = '✅ 连接成功' + (text ? '：' + String(text).slice(0, 40) : '') +
+          (window.lastAIProvider ? '（本次走：' + window.lastAIProvider + '）' : '');
       }
     } catch (error) {
       if (box) {
