@@ -863,6 +863,7 @@
         <button class="header-btn" id="pwdBtn" onclick="openPwdModal()" style="display:none;">🔑 修改密码</button>
         <button class="header-btn" onclick="exportMyData()">📤 导出我的数据</button>
         <button class="header-btn" onclick="importData()">📥 导入数据</button>
+        <button class="header-btn" onclick="openAISettings()">⚙️ AI 设置</button>
         <button class="header-btn" onclick="syncLatestData()">🔄 同步最新数据</button>
         <button class="header-btn" onclick="switchRole()">↩️ 切换角色</button>
       </div>
@@ -1051,6 +1052,11 @@
       <div class="form-item">
         <label class="form-label">入组日期</label>
         <input type="date" class="form-input" id="p_enrollDate">
+      </div>
+      <div class="form-item">
+        <label class="form-label"><span class="required">*</span>首次调查日期</label>
+        <input type="date" class="form-input" id="p_baselineDate">
+        <div class="form-hint">用于基线调查（第一至三部分）的实际调查日期，可不同于入组日期。默认填今天。</div>
       </div>
       <div class="form-item">
         <label class="form-label">备注</label>
@@ -1525,20 +1531,11 @@ function loadData() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       patients = JSON.parse(saved);
-      // 数据迁移：基线记录（sections 含 1）的 date 统一用病人的 enrollDate
-      // 修掉历史上存错的日期（比如 226-11-10 这种打错的年份）
+      // 去重：历史导入因 investigator 不同产生的重复病人，按 studyId 合并
       let migrated = false;
       for (const p of patients) {
-        if (!p.followups) continue;
-        for (const f of p.followups) {
-          if (f.sections && f.sections.includes(1) && p.enrollDate && f.date !== p.enrollDate) {
-            f.date = p.enrollDate;
-            migrated = true;
-          }
-        }
+        if (dedupePatients() > 0) migrated = true;
       }
-      // 去重：历史导入因 investigator 不同产生的重复病人，按 studyId 合并
-      if (dedupePatients() > 0) migrated = true;
       if (migrated) {
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(patients)); } catch (e) {}
       }
@@ -2111,6 +2108,7 @@ function openAddPatientModal() {
   document.getElementById('p_ageHint').textContent = '';
   document.getElementById('p_diagnosis').value = '';
   document.getElementById('p_enrollDate').value = '';
+  document.getElementById('p_baselineDate').value = new Date().toISOString().split('T')[0];
   document.getElementById('p_remark').value = '';
   document.getElementById('patientModal').classList.add('active');
 }
@@ -2166,6 +2164,9 @@ function savePatient() {
       p.updatedAt = Date.now();
     }
   } else {
+    const baselineDate = document.getElementById('p_baselineDate').value.trim();
+    if (!baselineDate) { alert('请填写「首次调查日期」，这是基线调查的实际日期。'); return; }
+
     const newPatient = {
       id: generateId(),
       ...patientData,
@@ -2176,11 +2177,10 @@ function savePatient() {
       updatedAt: Date.now()
     };
     // 新建病人时自动创建一条记录：第一、二、三部分绑定在一起
-    const today = new Date().toISOString().split('T')[0];
     newPatient.followups.push({
       id: generateId(),
       name: '基线调查（第一至三部分）',
-      date: patientData.enrollDate || today,
+      date: baselineDate,
       stage: '',
       remark: '',
       sections: [1, 2, 3],
@@ -2309,9 +2309,9 @@ function renderPatientDetail() {
     listEl.innerHTML = followups.map((f, idx) => {
       const statusLabel = { draft: '草稿', submitted: '待审核', approved: '已通过', rejected: '需修改' }[f.status || 'draft'];
       const filled = f.formData ? Object.keys(f.formData).length : 0;
-      // 基线记录（sections 含 1）统一用病人的入组日期，覆盖可能存错的 f.date
+      // 随访日期优先用记录自己的 f.date，没填时（老数据）fallback 到病人入组日期
       const isBaseline = f.sections && f.sections.includes(1);
-      const displayDate = isBaseline ? (p.enrollDate || f.date || '-') : (f.date || '-');
+      const displayDate = f.date || (isBaseline ? p.enrollDate : '') || '-';
       return `
         <div class="followup-item">
           <div class="followup-info">
@@ -2332,9 +2332,10 @@ function renderPatientDetail() {
               ${f.status === 'submitted' && currentRole === 'admin' ? '审核' : '填写/查看'}
             </button>
             <button class="btn btn-success btn-sm" onclick="exportFollowupWord('${f.id}')">导出Word</button>
-            ${(currentRole === 'investigator' && (f.status === 'draft' || f.status === 'rejected')) ?
-              `<button class="btn btn-default btn-sm" onclick="editFollowupMeta('${f.id}')">编辑</button>
-               <button class="btn btn-danger btn-sm" onclick="deleteFollowup('${f.id}')">删除</button>` : ''}
+            ${(f.status === 'draft' || f.status === 'rejected') ?
+              `<button class="btn btn-default btn-sm" onclick="editFollowupMeta('${f.id}')">编辑</button>` : ''}
+            ${((window.CLOUD_ROLE || currentRole) === 'admin' || f.status === 'draft' || f.status === 'rejected') ?
+              `<button class="btn btn-danger btn-sm" onclick="deleteFollowup('${f.id}')">删除</button>` : ''}
           </div>
         </div>
       `;
@@ -2462,7 +2463,10 @@ function deleteFollowup(id) {
   const f = (p?.followups || []).find(x => x.id === id);
   if (!f) return;
 
-  if (!confirm(`确定删除随访记录 "${f.name}" 吗？`)) return;
+  const warning = (f.status === 'approved' || f.status === 'submitted')
+    ? '\n\n注意：该记录已提交或已审核通过，删除后无法恢复。'
+    : '';
+  if (!confirm(`确定删除随访记录 "${f.name}" 吗？${warning}`)) return;
 
   p.followups = p.followups.filter(x => x.id !== id);
   p.updatedAt = Date.now();
@@ -4611,67 +4615,14 @@ async function refreshAIModels() {
 // ---------- 入口：打开识别对话框 ----------
 function openAIImport() {
   const s = getAISettings();
-  const presetOpts = Object.keys(AI_CLOUD_PRESETS).map(k =>
-    `<option value="${k}" ${k === s.preset ? 'selected' : ''}>${AI_CLOUD_PRESETS[k].name}</option>`
-  ).join('');
+  const preset = AI_CLOUD_PRESETS[s.preset];
+  const label = s.mode === 'cloud'
+    ? (preset && preset.name ? preset.name : (s.baseUrl || '未配置'))
+    : ('本地 Ollama · ' + s.textModel);
   const body = `
-    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; font-size:13px;">
-      <label style="flex:1 1 100%;">识别方式
-        <select id="aiMode" style="width:100%; padding:6px 8px; border:1px solid #d9d9d9; border-radius:4px; margin-top:4px;" onchange="onAIModeChange()">
-          <option value="cloud" ${s.mode === 'cloud' ? 'selected' : ''}>☁️ 云端（DeepSeek 等，快、准、按量计费）</option>
-          <option value="ollama" ${s.mode !== 'cloud' ? 'selected' : ''}>🖥️ 本地 Ollama（免费、数据不出本机、慢）</option>
-        </select>
-      </label>
-
-      <!-- 云端配置 -->
-      <div id="aiCloudBox" style="width:100%; display:${s.mode === 'cloud' ? '' : 'none'};">
-        <label style="flex:1 1 100%;">选择云端服务
-          <select id="aiPreset" onchange="onAIPresetChange()" style="width:100%; padding:6px 8px; border:1px solid #d9d9d9; border-radius:4px; margin-top:4px;">${presetOpts}</select>
-        </label>
-        <label style="flex:1 1 100%; margin-top:8px;">API Key
-          <input id="aiApiKey" value="${s.apiKey}" type="password" placeholder="在 deepseek.com 控制台申请，sk- 开头" style="width:100%; padding:6px 8px; border:1px solid #d9d9d9; border-radius:4px; margin-top:4px;">
-          <div style="font-size:11px; color:#999; margin-top:3px;">Key 仅保存在你本机浏览器，不会上传任何地方。</div>
-        </label>
-        <label style="flex:1 1 100%; margin-top:8px;">API 地址
-          <input id="aiBaseUrl" value="${s.baseUrl}" style="width:100%; padding:6px 8px; border:1px solid #d9d9d9; border-radius:4px; margin-top:4px;">
-        </label>
-        <div style="display:flex; gap:10px; margin-top:8px;">
-          <label style="flex:1;">文本模型
-            <input id="aiCloudText" value="${s.cloudTextModel}" style="width:100%; padding:6px 8px; border:1px solid #d9d9d9; border-radius:4px; margin-top:4px;">
-          </label>
-          <label style="flex:1;">图片模型（可选）
-            <input id="aiCloudVision" value="${s.cloudVisionModel}" placeholder="DeepSeek 无图片模型，留空则图片仍走本地" style="width:100%; padding:6px 8px; border:1px solid #d9d9d9; border-radius:4px; margin-top:4px;">
-          </label>
-        </div>
-      </div>
-
-      <!-- 本地 Ollama 配置 -->
-      <div id="aiOllamaBox" style="width:100%; display:${s.mode !== 'cloud' ? '' : 'none'};">
-        <label style="flex:1 1 100%;">AI 服务地址
-          <input id="aiEndpoint" value="${s.endpoint}" style="width:100%; padding:6px 8px; border:1px solid #d9d9d9; border-radius:4px; margin-top:4px;">
-        </label>
-        <div style="display:flex; gap:10px; margin-top:8px;">
-          <label style="flex:1;">文本模型
-            <input id="aiTextModel" value="${s.textModel}" style="width:100%; padding:6px 8px; border:1px solid #d9d9d9; border-radius:4px; margin-top:4px;" list="aiModelList">
-          </label>
-          <label style="flex:1;">图片模型
-            <input id="aiVisionModel" value="${s.visionModel}" style="width:100%; padding:6px 8px; border:1px solid #d9d9d9; border-radius:4px; margin-top:4px;" list="aiModelList">
-          </label>
-        </div>
-        <datalist id="aiModelList">
-          <option value="qwen2.5:latest"></option>
-          <option value="gemma3:4b"></option>
-          <option value="qwen2.5vl:7b"></option>
-          <option value="minicpm-v"></option>
-        </datalist>
-      </div>
-    </div>
-
-    <div style="display:flex; gap:8px; align-items:center; margin-bottom:12px; font-size:13px;">
-      <div id="aiConn" style="flex:1; color:#666;">${s.mode === 'cloud'
-        ? '云端模式：识别内容会发送到你填写的 API 服务，请勿包含姓名/住院号等身份信息。'
-        : '正在检测本地 AI 服务…'}</div>
-      <button class="btn btn-sm" style="padding:3px 10px;" onclick="${s.mode === 'cloud' ? 'testCloudAPI()' : 'refreshAIModels()'}">${s.mode === 'cloud' ? '测试连接' : '重新检测'}</button>
+    <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px; padding:9px 11px; background:#f6ffed; border:1px solid #b7eb8f; border-radius:6px; font-size:13px;">
+      <div style="flex:1;">当前模型：<b id="aiModelLabel">${label}</b><span id="aiConn" style="color:#666; margin-left:8px;">检查连接中…</span></div>
+      <a style="color:#1890ff; cursor:pointer; white-space:nowrap;" onclick="closeModal(); setTimeout(openAISettings, 150);">修改设置</a>
     </div>
 
     <div style="border:1px dashed #b7d3ef; background:#f5faff; border-radius:6px; padding:12px; margin-bottom:12px;">
@@ -4695,7 +4646,7 @@ function openAIImport() {
       { label: '开始识别', cls: 'btn btn-primary', onclick: 'runAIImport();' }
     ]
   });
-  if (s.mode !== 'cloud') setTimeout(refreshAIModels, 150);
+  setTimeout(autoCheckAIConnection, 120);
 }
 
 // 辅助：切换模式 / 切换预设
@@ -4761,8 +4712,7 @@ async function runAIImport() {
   const files = Array.from(document.getElementById('aiFiles').files || []);
   const txtEl = document.getElementById('aiText');
   const pasted = txtEl ? txtEl.value.trim() : '';
-  const cfg = readFormCfg();
-  saveAISettings(cfg);
+  const cfg = getAISettings();
 
   if (!files.length && !pasted) { aiStatus('请先粘贴文字或选择文件', '#d4380d'); return; }
   if (cfg.mode === 'cloud') {

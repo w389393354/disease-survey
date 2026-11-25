@@ -312,6 +312,8 @@
     await enterSystem();
 
     document.body.classList.toggle('cloud-investigator', actualRole !== 'admin');
+    // 供 index.html 判断按钮可见性（页面脚本拿不到本文件的局部变量）
+    window.CLOUD_ROLE = actualRole;
     document.getElementById('roleBadge').textContent = actualRole === 'admin' ? '👑 管理员' : '👨‍⚕️ 调查员';
     document.getElementById('userNameDisplay').textContent = currentUser.name;
     document.getElementById('logBtn').style.display = actualRole === 'admin' ? '' : 'none';
@@ -696,11 +698,46 @@
   const originalOpenAI = window.openAIImport;
   window.openAIImport = () => {
     originalOpenAI();
-    document.getElementById('aiCloudBox').style.display = 'none';
-    document.getElementById('aiOllamaBox').style.display = 'none';
-    document.getElementById('aiMode').closest('label').style.display = 'none';
-    const conn = document.getElementById('aiConn');
-    conn.textContent = '在线多模态 AI：密钥由服务器保管。仅用于虚拟测试资料，结果必须人工核对。';
+    const label = document.getElementById('aiModelLabel');
+    if (label) label.textContent = '在线 AI（密钥由服务器保管）';
+  };
+
+  // 在线版无需用户配置模型，打开识别框直接显示就绪
+  window.autoCheckAIConnection = async () => {
+    const box = document.getElementById('aiConn');
+    if (!box) return;
+    box.style.color = '#389e0d';
+    box.textContent = '✅ 已就绪，无需配置';
+  };
+
+  // 全局 AI 设置：只提供一次性的连接测试
+  window.openAISettings = () => {
+    showModal('⚙️ AI 设置（在线版）', `
+      <div style="font-size:13px; line-height:1.9;">
+        <p>在线版 AI 由服务器统一调用智谱 <b>glm-4-flash</b>（文字）和 <b>glm-4v-flash</b>（图片），密钥保存在服务器，网页里不显示，也不需要你填写。</p>
+        <p style="color:#999;">所以不用在每条记录里重复配置，整个系统只需要在这里点一次「测试连接」。</p>
+        <p id="onlineAiStatus" style="color:#666;">尚未测试。</p>
+        <button class="btn btn-sm" style="padding:3px 10px;" onclick="testOnlineAIConnection()">测试连接</button>
+      </div>`, {
+      buttons: [{ label: '关闭', cls: 'btn btn-default', onclick: 'closeModal();' }]
+    });
+  };
+
+  window.testOnlineAIConnection = async () => {
+    const box = document.getElementById('onlineAiStatus');
+    if (box) { box.style.color = '#1890ff'; box.textContent = '正在测试…'; }
+    try {
+      const text = await window.cloudChat('', '', '', '请只回复 ok', []);
+      if (box) {
+        box.style.color = '#389e0d';
+        box.textContent = '✅ 连接成功' + (text ? '：' + String(text).slice(0, 40) : '');
+      }
+    } catch (error) {
+      if (box) {
+        box.style.color = '#d4380d';
+        box.textContent = '❌ ' + (error.message || '连接失败');
+      }
+    }
   };
 
   async function boot() {
