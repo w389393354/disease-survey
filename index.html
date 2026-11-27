@@ -4332,7 +4332,7 @@ async function ollamaChat(endpoint, model, prompt, images) {
         format: 'json',
         keep_alive: '30m',
         options: { temperature: 0, num_predict: 1600 },
-        messages: [{ role: 'user', content: prompt, images: images && images.length ? images : undefined }]
+        messages: [{ role: 'user', content: prompt, images: images && images.length ? images.map(im => (im && im.b64) ? im.b64 : im) : undefined }]
       })
     });
   } catch (e) {
@@ -4736,7 +4736,8 @@ async function runAIImport() {
         texts.push('【文件 ' + f.name + '】\n' + await fileToText(f));
       } else if (f.type.startsWith('image/')) {
         aiStatus('正在读取图片：' + f.name, '#1890ff');
-        images.push(await fileToBase64(f));
+        const mime = /^image\/jpe?g$/i.test(f.type) ? 'image/jpeg' : (f.type || 'image/jpeg');
+        images.push({ mime, b64: await fileToBase64(f) });
       } else if (name.endsWith('.doc')) {
         throw new Error('不支持旧版 .doc，请用 Word 另存为 .docx 后再识别');
       } else {
