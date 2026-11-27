@@ -3082,8 +3082,8 @@ function getSection3HTML(d) {
   <div class="form-group">
     <div class="inline-field"><span>血常规检查日期：</span><input type="date" name="cbcDate" class="inline-input medium" value="${d.cbcDate || ''}"></div>
   </div>
-  <div class="table-row">${tc('白细胞计数（WBC）','wbc','×10⁹/L')}${tc('中性粒细胞绝对计数（NE#）','neutrophil','×10⁹/L')}</div>
-  <div class="table-row">${tc('淋巴细胞绝对计数（LY#）','lymphocyte','×10⁹/L')}${tc('单核细胞绝对计数（MO#）','monocyte','×10⁹/L')}</div>
+  <div class="table-row">${tc('白细胞计数（WBC）','wbc','×10⁹/L')}${tc('中性粒细胞计数（NE#）','neutrophil','×10⁹/L')}</div>
+  <div class="table-row">${tc('淋巴细胞计数（LY#）','lymphocyte','×10⁹/L')}${tc('单核细胞计数（MO#）','monocyte','×10⁹/L')}</div>
   <div class="table-row">${tc('血小板计数（PLT）','platelet','×10⁹/L')}${tc('红细胞计数（RBC）','rbc','×10¹²/L')}</div>
   <div class="table-row">${tc('血红蛋白（HGB）','hemoglobin','g/L')}<div class="table-cell"></div></div>
 
@@ -3166,7 +3166,7 @@ function getSection3HTML(d) {
   </div>
   <div style="font-size:12px;color:#999;margin-top:6px;">
     公式：PNI = ALB + 5×LYM；SII = PLT×NEU/LYM；SIRI = NEU×MON/LYM；NLR = NEU/LYM；PLR = PLT/LYM（ALB 单位 g/L，NEU/LYM/MON/PLT 单位 ×10⁹/L）。
-    <br>PNI 需同时填写「血清白蛋白」和「淋巴细胞绝对计数」（且白蛋白未勾选“未检测”）；NLR 需中性粒细胞 + 淋巴细胞；PLR 需血小板 + 淋巴细胞。
+    <br>PNI 需同时填写「血清白蛋白」和「淋巴细胞计数」（且白蛋白未勾选“未检测”）；NLR 需中性粒细胞 + 淋巴细胞；PLR 需血小板 + 淋巴细胞。
   </div>
   `;
 }
@@ -4142,9 +4142,9 @@ async function init() {
 const AI_SETTINGS_KEY = 'ai_import_settings';
 const AI_FIELDS = [
   { key: 'wbc', label: '白细胞计数（WBC）', unit: '×10⁹/L' },
-  { key: 'neutrophil', label: '中性粒细胞绝对计数（NE#/ANC）', unit: '×10⁹/L' },
-  { key: 'lymphocyte', label: '淋巴细胞绝对计数（LY#）', unit: '×10⁹/L' },
-  { key: 'monocyte', label: '单核细胞绝对计数（MO#）', unit: '×10⁹/L' },
+  { key: 'neutrophil', label: '中性粒细胞计数（NE#/ANC）', unit: '×10⁹/L' },
+  { key: 'lymphocyte', label: '淋巴细胞计数（LY#）', unit: '×10⁹/L' },
+  { key: 'monocyte', label: '单核细胞计数（MO#）', unit: '×10⁹/L' },
   { key: 'platelet', label: '血小板计数（PLT）', unit: '×10⁹/L' },
   { key: 'rbc', label: '红细胞计数（RBC）', unit: '×10¹²/L' },
   { key: 'hemoglobin', label: '血红蛋白（HGB/Hb）', unit: 'g/L' },
