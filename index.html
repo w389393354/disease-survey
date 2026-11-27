@@ -4593,6 +4593,35 @@ function mapLabRows(rows) {
   return out;
 }
 
+// 模型输出格式不固定：兼容 name/项目/结果/单位 等别名，也兼容数组形式
+function normalizeLabRows(list) {
+  if (!Array.isArray(list)) return [];
+  const pick = (o, keys) => {
+    if (!o || typeof o !== 'object') return '';
+    for (const k of keys) {
+      if (o[k] != null && String(o[k]).trim() !== '') return String(o[k]).trim();
+    }
+    const lower = {};
+    Object.keys(o).forEach(k => { lower[String(k).toLowerCase()] = o[k]; });
+    for (const k of keys) {
+      const v = lower[String(k).toLowerCase()];
+      if (v != null && String(v).trim() !== '') return String(v).trim();
+    }
+    return '';
+  };
+  return list.map(r => {
+    if (Array.isArray(r)) {
+      return { name: String(r[0] || ''), abbr: String(r[1] || ''), value: String(r[2] || ''), unit: String(r[3] || '') };
+    }
+    return {
+      name: pick(r, ['name', '项目', '项目名称', '检验项目', 'item', 'test']),
+      abbr: pick(r, ['abbr', '缩写', '英文缩写', 'code']),
+      value: pick(r, ['value', '结果', '数值', 'result']),
+      unit: pick(r, ['unit', '单位'])
+    };
+  }).filter(r => r.name || r.value);
+}
+
 function parseAIJson(content) {
   if (!content) throw new Error('AI 未返回内容');
   let s = String(content).trim();
@@ -4791,6 +4820,7 @@ async function runAIImport() {
   }
 
   const images = [], texts = [];
+  window.__labInfo = '';
   aiStatus('正在准备内容…', '#1890ff');
   try {
     if (pasted) texts.push('【粘贴文字】\n' + pasted);
@@ -4865,15 +4895,18 @@ async function runAIImport() {
         try {
           const raw = await ask(buildLabRowsPrompt(), images);
           const parsed = parseAIJson(raw);
-          rows = Array.isArray(parsed.rows) ? parsed.rows : [];
+          rows = normalizeLabRows(parsed.rows || parsed.data || parsed.items || []);
         } catch (e) { rows = []; }
         const mapped = mapLabRows(rows);
-        if (Object.keys(mapped).length >= 3) {
-          Object.assign(merged, mapped);
+        const mappedCount = Object.keys(mapped).length;
+        if (mappedCount) Object.assign(merged, mapped);
+        if (rows.length) {
+          // 抄录成功就只采用代码映射的结果，绝不退回整体识别，避免再次串行
           gotAny = true;
+          window.__labInfo = '读取 ' + rows.length + ' 行，匹配 ' + mappedCount + ' 项';
         } else {
-          // 不是化验单（可能是病历图片），退回整体识别
-          aiStatus('正在识别图片内容…', '#1890ff');
+          // 完全没读到行（可能不是化验单图片），才退回整体识别
+          aiStatus('未读到化验项目，改为整体识别…', '#1890ff');
           const out = await ask(buildAIPrompt('', true), images);
           Object.assign(merged, parseAIJson(out));
           gotAny = true;
@@ -4884,7 +4917,7 @@ async function runAIImport() {
     }
     if (!gotAny) throw (firstErr || new Error('没有可识别的内容'));
     aiParsedData = merged;
-    aiStatus('识别完成（用时 ' + Math.round((Date.now() - t0) / 1000) + ' 秒），请核对下面的结果：', '#389e0d');
+    aiStatus('识别完成（用时 ' + Math.round((Date.now() - t0) / 1000) + ' 秒）' + (window.__labInfo ? '｜' + window.__labInfo : '') + '，请核对下面的结果：', '#389e0d');
     renderAIReview(merged);
   } catch (e) {
     aiStatus('识别失败：' + e.message, '#d4380d');
