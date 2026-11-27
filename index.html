@@ -4522,7 +4522,75 @@ JSON 必须一次性包含全部键：{${base},${sec1Template},${sec2Template},$
 7. 字段名后面直接换行、内容写在下一行时（如「本次治疗方案名称：」下一行写「CVP方案」），也要把下一行内容作为该字段的值。
 8. 单选题：原文该题只给出一个 □ 选项时，取这个选项；列出多个 □ 选项但有任意 ■/☑/√ 勾选时取勾选项；列出多个 □ 但没有任何勾选标记时返回 ""。
 9. 不要输出【无记录】【未记录】【未检测】这类占位词，凡未记录一律返回空。
+${isImage ? `10. 化验单图片通常只有检验项目、结果、单位、参考区间：此时只填【第三部分：实验室指标】，以及页眉上明确印出的姓名、性别、年龄、住院号；其余字段（第一部分、第二部分、诊断、临床诊断、入组日期、出生日期）一律返回 ""，除非图片上直接写出了这些文字。
+11. 严禁根据化验结果推断诊断或疾病类别（例如看到血常规异常就填「血液系统恶性肿瘤」），也严禁把图片上的打印日期当作入组日期。
+12. 化验项必须按「中文名称 + 英文缩写 + 单位」三者同时匹配，对照表：白细胞=WBC，红细胞=RBC，血红蛋白=HGB/Hb，血小板=PLT，中性粒细胞=NEUT/NE#/ANC，淋巴细胞=LYM/LY，单核细胞=MONO/MO，C反应蛋白=CRP/hsCRP。中文名里带「中性」的只能填中性粒细胞，绝不能填红细胞的值。
+13. 同一张化验单里同时出现「百分比(%)」和「计数(×10⁹/L)」时，计数类字段只能取 ×10⁹/L 那一行的数值，百分比行一律忽略（如「中性粒细胞百分比 58.4%」不能填进中性粒细胞计数）。
+14. 输出前逐项自检：每个字段的数值必须能在那一行原文中同时对上中文名和英文缩写；数值与其他项目相同时必须重新核对，禁止把一个数值填到两个字段。` : ''}
 ${isImage ? '' : '病历文字如下：\n' + text}`;
+}
+
+// —— 图片化验单：让模型只做逐行抄录，再由代码按「中文名+缩写+单位」映射，避免数值错行 ——
+function buildLabRowsPrompt() {
+  return `你是检验单逐行抄录助手。请从上到下逐行读取图片里的检验项目，只输出 JSON：{"rows":[{"name":"图片上的项目原文","abbr":"括号内英文缩写，没有则空","value":"结果数字","unit":"单位"}]}
+要求：
+1. 一行一个对象，顺序与图片完全一致；不合并、不跳行、不重排。
+2. name 原样抄写（如「中性粒细胞(NEUT)」「中性粒细胞百分比(NEUT%)」）；abbr 填 NEUT / NEUT% / RBC / HGB 等。
+3. value 只保留数字，去掉 ↑↓、星号、单位和参考区间；结果不是数字时填 ""。
+4. unit 原样抄（如 ×10^9/L、g/L、%、fL）。
+5. 最多 80 行；只输出 JSON，不要任何解释和代码块标记。`;
+}
+
+function mapLabRows(rows) {
+  const out = {};
+  if (!Array.isArray(rows) || !rows.length) return out;
+  const norm = v => String(v == null ? '' : v)
+    .replace(/[（(]/g, '(').replace(/[）)]/g, ')').replace(/\s+/g, '').toUpperCase();
+  const abbrsOf = label => {
+    const s = norm(label);
+    const m = s.match(/\(([^)]*)\)/);
+    return m ? m[1].split('/').map(norm).filter(Boolean) : [];
+  };
+  const coreOf = label => norm(label)
+    .replace(/\([^)]*\)/g, '')
+    .replace(/计数|测定|浓度|血清|血浆/g, '');
+  const isPct = s => s.includes('%');
+  const hasPow = s => /10/.test(s);
+  const unitOk = (fu, ru) => {
+    fu = norm(fu); ru = norm(ru);
+    if (!ru || !fu) return true;
+    if (isPct(fu) !== isPct(ru)) return false;         // 百分比行不能填进计数项
+    if (!isPct(fu) && hasPow(fu) !== hasPow(ru)) return false;
+    return true;
+  };
+  const clean = v => {
+    const s = String(v == null ? '' : v).replace(/[,，]/g, '').replace(/[^\d.\-]/g, '');
+    return /^-?\d+(\.\d+)?$/.test(s) ? s : '';
+  };
+  const used = new Set();
+  for (const f of AI_FIELDS) {
+    const abbrs = abbrsOf(f.label);
+    const core = coreOf(f.label);
+    let hit = -1;
+    // 先按英文缩写精确匹配
+    for (let i = 0; i < rows.length && hit < 0; i++) {
+      if (used.has(i) || !rows[i]) continue;
+      const ra = norm(rows[i].abbr);
+      if (ra && abbrs.includes(ra) && unitOk(f.unit, rows[i].unit)) hit = i;
+    }
+    // 再按中文名称包含匹配
+    for (let i = 0; i < rows.length && hit < 0 && core; i++) {
+      if (used.has(i) || !rows[i]) continue;
+      const nr = norm(rows[i].name);
+      if (nr && nr.includes(core) && unitOk(f.unit, rows[i].unit)) hit = i;
+    }
+    if (hit < 0) continue;
+    const val = clean(rows[hit].value);
+    if (!val) continue;
+    used.add(hit);
+    out[f.key] = val;
+  }
+  return out;
 }
 
 function parseAIJson(content) {
@@ -4791,10 +4859,25 @@ async function runAIImport() {
         if (gotAny) refineAIResult(merged, all);
       }
       if (images.length) {
-        aiStatus('正在识别图片…', '#1890ff');
-        const out = await ask(buildAIPrompt('', true), images);
-        Object.assign(merged, parseAIJson(out));
-        gotAny = true;
+        aiStatus('正在逐行读取化验单…', '#1890ff');
+        // 第一段：只抄录原始行；第二段：用代码按名称/缩写/单位映射，杜绝数值错行
+        let rows = [];
+        try {
+          const raw = await ask(buildLabRowsPrompt(), images);
+          const parsed = parseAIJson(raw);
+          rows = Array.isArray(parsed.rows) ? parsed.rows : [];
+        } catch (e) { rows = []; }
+        const mapped = mapLabRows(rows);
+        if (Object.keys(mapped).length >= 3) {
+          Object.assign(merged, mapped);
+          gotAny = true;
+        } else {
+          // 不是化验单（可能是病历图片），退回整体识别
+          aiStatus('正在识别图片内容…', '#1890ff');
+          const out = await ask(buildAIPrompt('', true), images);
+          Object.assign(merged, parseAIJson(out));
+          gotAny = true;
+        }
       }
     } finally {
       clearInterval(tick);
@@ -4809,13 +4892,20 @@ async function runAIImport() {
 }
 
 function aiNormalize(v, multi) {
+  // 模型有时会把多选写成对象数组，这里把对象拍平成可读文本，避免出现 [object Object]
+  const toText = x => {
+    if (x && typeof x === 'object') {
+      return Object.values(x).map(y => (y == null ? '' : String(y).trim())).filter(Boolean).join(' ');
+    }
+    return String(x == null ? '' : x).trim();
+  };
   // 模型偶尔会返回【无记录】这类占位词，统一当成空
   const isPlaceholder = s => /^【?\s*(无记录|未记录|未检测|不适用|不详|未知)\s*】?$/.test(s);
   if (Array.isArray(v)) {
-    const arr = v.map(x => String(x).trim()).filter(x => x && !isPlaceholder(x));
+    const arr = v.map(toText).filter(x => x && !isPlaceholder(x));
     return multi ? arr : (arr[0] || '');
   }
-  const s = v === undefined || v === null ? '' : String(v).trim();
+  const s = toText(v);
   if (!s || isPlaceholder(s)) return multi ? [] : '';
   return multi ? [s] : s;
 }
